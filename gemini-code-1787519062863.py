@@ -687,16 +687,21 @@ elif menu == "🔁 Active Recall: Tu Repaso Espaciado":
     if df_choices_srs.empty or error_df_srs.empty or "username" not in error_df_srs.columns:
         st.success("✅ ¡Estás al día! Todavía no tenés repasos vencidos de sesiones anteriores. Empezá estudiando un tema en Algoritmos y Quiz Diario.")
     else:
-        logs_usr = error_df_srs[error_df_srs["username"].astype(str) == str(st.session_state.current_user)].copy()
+        u_srs = error_df_srs["username"].fillna("").astype(str).str.strip().str.lower()
+        usr_actual_srs = str(st.session_state.current_user).strip().lower()
+        logs_usr = error_df_srs[u_srs == usr_actual_srs].copy()
 
         if logs_usr.empty:
             st.success("✅ ¡Estás al día! Todavía no tenés repasos vencidos de sesiones anteriores.")
         else:
-            logs_usr["choice_id_str"] = logs_usr["choice_id"].astype(str).str.strip()
+            logs_usr["choice_id_str"] = logs_usr["choice_id"].apply(_clean_id)
+            logs_usr = logs_usr[logs_usr["choice_id_str"] != ""].copy()
             logs_usr["fecha_dt"] = pd.to_datetime(logs_usr["fecha"], errors="coerce")
             logs_usr = logs_usr[logs_usr["fecha_dt"].notna()].sort_values("fecha_dt", ascending=True)
 
             vencidas_ids = []
+            futuras_count = 0
+
             for cid, grupo in logs_usr.groupby("choice_id_str"):
                 ultima_fecha = grupo["fecha_dt"].iloc[-1].date()
                 resultados = pd.to_numeric(grupo["es_correcta"], errors="coerce").fillna(0).astype(int).tolist()
@@ -734,12 +739,14 @@ elif menu == "🔁 Active Recall: Tu Repaso Espaciado":
                 proxima_fecha = ultima_fecha + timedelta(days=intervalo)
                 if proxima_fecha <= hoy_date:
                     vencidas_ids.append((cid, prioridad, proxima_fecha))
+                else:
+                    futuras_count += 1
 
             vencidas_ids.sort(key=lambda x: (x[1], x[2]))
             ids_ordenados = [x[0] for x in vencidas_ids]
 
-            df_choices_srs["id_str"] = df_choices_srs["id"].astype(str).str.strip()
-            df_vencidas = df_choices_srs[df_choices_srs["id_str"].isin(ids_ordenados)].copy()
+            df_choices_srs["id_str"] = df_choices_srs["id"].apply(_clean_id)
+            df_vencidas = df_choices_srs[df_choices_srs["id_str"].isin(ids_ordenados)].drop_duplicates(subset=["id_str"]).copy()
 
             if filtro_pais == "🇦🇷 Solo Argentina":
                 patron_ar = "unico|único|caba|eres|argentina"
@@ -754,7 +761,10 @@ elif menu == "🔁 Active Recall: Tu Repaso Espaciado":
                 df_vencidas = df_vencidas.sort_values("_ord").drop(columns=["_ord", "id_str"]).reset_index(drop=True)
 
             if df_vencidas.empty:
-                st.success("✅ ¡Estás al día! No tenés preguntas vencidas de bloques anteriores para repasar hoy.")
+                st.success(
+                    f"✅ ¡Estás al día por hoy! No tenés preguntas vencidas pendientes "
+                    f"(tenés **{futuras_count}** preguntas en seguimiento programadas para los próximos días)."
+                )
             else:
                 total_vencidas_hoy = len(df_vencidas)
                 tope_srs = st.slider(
@@ -767,7 +777,10 @@ elif menu == "🔁 Active Recall: Tu Repaso Espaciado":
                 )
                 df_vencidas = df_vencidas.head(tope_srs).reset_index(drop=True)
 
-                st.warning(f"📌 Tenés **{total_vencidas_hoy} preguntas vencidas** en total (mostrando las **{len(df_vencidas)} más prioritarias**).")
+                st.warning(
+                    f"📌 Tenés **{total_vencidas_hoy} preguntas vencidas** para hoy "
+                    f"(mostrando las **{len(df_vencidas)} más prioritarias** | **{futuras_count}** más programadas a futuro)."
+                )
 
                 idx_srs = st.selectbox(
                     "Elegí la pregunta vencida para recuperar de memoria:",
@@ -776,7 +789,8 @@ elif menu == "🔁 Active Recall: Tu Repaso Espaciado":
                     key="srs_sel_page"
                 )
                 q_srs = df_vencidas.iloc[idx_srs]
-                srs_ya_respondida = st.session_state.get(f"srs_done_{idx_srs}_{q_srs['id']}", False)
+                cid_srs = _clean_id(q_srs["id"])
+                srs_ya_respondida = st.session_state.get(f"srs_done_{idx_srs}_{cid_srs}", False)
 
                 with st.container(border=True):
                     st.markdown(f"**{q_srs['pregunta']}**")
@@ -786,13 +800,18 @@ elif menu == "🔁 Active Recall: Tu Repaso Espaciado":
                         f"C) {q_srs['opcion_c']}",
                         f"D) {q_srs['opcion_d']}"
                     ]
-                    resp_srs = st.radio("Tu respuesta de memoria:", opts_srs, key=f"srs_rad_{idx_srs}_{q_srs['id']}")
-                    duda_srs = st.checkbox("🏷️ Marcar con Duda (enviar al Cuaderno de Errores)", key=f"srs_duda_{idx_srs}_{q_srs['id']}")
+                    resp_srs = st.radio(
+                        "Tu respuesta de memoria:",
+                        opts_srs,
+                        index=None,
+                        key=f"srs_rad_{idx_srs}_{cid_srs}"
+                    )
+                    duda_srs = st.checkbox("🏷️ Marcar con Duda (enviar al Cuaderno de Errores)", key=f"srs_duda_{idx_srs}_{cid_srs}")
 
                     if st.button(
                         "Confirmar y Reprogramar Repaso",
-                        key=f"srs_btn_{idx_srs}_{q_srs['id']}",
-                        disabled=srs_ya_respondida
+                        key=f"srs_btn_{idx_srs}_{cid_srs}",
+                        disabled=(srs_ya_respondida or resp_srs is None)
                     ):
                         elegida_srs = resp_srs[0]
                         correcta_srs = str(q_srs["correcta"]).strip().upper()
@@ -803,7 +822,7 @@ elif menu == "🔁 Active Recall: Tu Repaso Espaciado":
                         nueva_srs = pd.DataFrame([{
                             "id": log_srs_id,
                             "username": st.session_state.current_user,
-                            "choice_id": str(q_srs["id"]),
+                            "choice_id": cid_srs,
                             "fecha": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                             "respuesta_dada": elegida_srs,
                             "es_correcta": acerto_srs,
@@ -813,11 +832,11 @@ elif menu == "🔁 Active Recall: Tu Repaso Espaciado":
                         }])
                         save_sheet_data("error_log", pd.concat([err_df, nueva_srs], ignore_index=True))
 
-                        st.session_state[f"srs_log_{q_srs['id']}"] = log_srs_id
-                        st.session_state[f"srs_done_{idx_srs}_{q_srs['id']}"] = True
+                        st.session_state[f"srs_log_{cid_srs}"] = log_srs_id
+                        st.session_state[f"srs_done_{idx_srs}_{cid_srs}"] = True
                         st.rerun()
 
-                    if srs_ya_respondida:
+                    if srs_ya_respondida and resp_srs is not None:
                         elegida_srs = resp_srs[0]
                         correcta_srs = str(q_srs["correcta"]).strip().upper()
                         acerto_srs = 1 if elegida_srs == correcta_srs else 0
@@ -834,18 +853,18 @@ elif menu == "🔁 Active Recall: Tu Repaso Espaciado":
                             mot_srs = st.selectbox(
                                 "¿Por qué fallaste?",
                                 ["Error de lectura / Apuro", "Duda 50/50", "Falta de teoría", "Confusión de dosis", "Diferencia guía AR vs BR"],
-                                key=f"mot_srs_{idx_srs}_{q_srs['id']}"
+                                key=f"mot_srs_{idx_srs}_{cid_srs}"
                             )
                             nota_srs = st.text_input(
                                 "💡 Tu notita / regla para tu Cuaderno de Errores:",
-                                key=f"nota_srs_{idx_srs}_{q_srs['id']}"
+                                key=f"nota_srs_{idx_srs}_{cid_srs}"
                             )
-                            if st.button("💾 Guardar Notita", key=f"save_srs_{idx_srs}_{q_srs['id']}"):
-                                lid = st.session_state.get(f"srs_log_{q_srs['id']}")
+                            if st.button("💾 Guardar Notita", key=f"save_srs_{idx_srs}_{cid_srs}"):
+                                lid = st.session_state.get(f"srs_log_{cid_srs}")
                                 if guardar_notita_error(lid, mot_srs, nota_srs):
                                     st.success("✅ Notita guardada en Google Sheets.")
                                 else:
-                                    st.warning("⚠️ No se encontró el registro en Google Sheets. Intentá de nuevo.") 
+                                    st.warning("⚠️ No se pudo encontrar el registro en Google Sheets.") 
 # -------------------------------------------------------------
 # 2. CRONOGRAMA SEMANAL DETALLADO CON CHECKLIST DINÁMICO
 # -------------------------------------------------------------
