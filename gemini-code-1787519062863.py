@@ -827,7 +827,24 @@ elif menu == "🔁 Active Recall: Tu Repaso Espaciado":
                         acerto_srs = 1 if elegida_srs == correcta_srs else 0
 
                         err_df = get_sheet_data("error_log")
-                        log_srs_id = random.randint(100000, 99999 
+                        log_srs_id = random.randint(100000, 999999)
+                        log_srs_id = random.randint(100000, 999999)
+                        nueva_srs = pd.DataFrame([{
+                            "id": log_srs_id,
+                            "username": st.session_state.current_user,
+                            "choice_id": cid_srs,
+                            "fecha": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                            "respuesta_dada": elegida_srs,
+                            "es_correcta": acerto_srs,
+                            "flag_duda": 1 if duda_srs else 0,
+                            "motivo_error": "",
+                            "regla_oro": ""
+                        }])
+                        save_sheet_data("error_log", pd.concat([err_df, nueva_srs], ignore_index=True))
+
+                        st.session_state[f"srs_log_{cid_srs}"] = log_srs_id
+                        st.session_state[f"srs_done_{idx_srs}_{cid_srs}"] = True
+                        st.rerun() 
 # -------------------------------------------------------------
 # 2. CRONOGRAMA SEMANAL DETALLADO CON CHECKLIST DINÁMICO
 # -------------------------------------------------------------
