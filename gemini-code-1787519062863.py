@@ -691,20 +691,29 @@ elif menu == "🔁 Active Recall: Tu Repaso Espaciado":
         usr_actual_srs = str(st.session_state.current_user).strip().lower()
         logs_usr = error_df_srs[u_srs == usr_actual_srs].copy()
 
+        # Exigir choice_id válido, respuesta real (A/B/C/D) y resultado (0 o 1)
+        logs_usr["choice_id_str"] = logs_usr["choice_id"].apply(_clean_id)
+        resp_srs_col = logs_usr["respuesta_dada"].fillna("").astype(str).str.strip().str.upper() if "respuesta_dada" in logs_usr.columns else pd.Series("", index=logs_usr.index)
+        es_corr_num = pd.to_numeric(logs_usr.get("es_correcta"), errors="coerce")
+
+        logs_usr = logs_usr[
+            (logs_usr["choice_id_str"] != "") &
+            (resp_srs_col.isin(["A", "B", "C", "D"])) &
+            (es_corr_num.isin([0, 1]))
+        ].copy()
+
+        logs_usr["fecha_dt"] = pd.to_datetime(logs_usr["fecha"], errors="coerce")
+        logs_usr = logs_usr[logs_usr["fecha_dt"].notna()].sort_values("fecha_dt", ascending=True)
+
         if logs_usr.empty:
             st.success("✅ ¡Estás al día! Todavía no tenés repasos vencidos de sesiones anteriores.")
         else:
-            logs_usr["choice_id_str"] = logs_usr["choice_id"].apply(_clean_id)
-            logs_usr = logs_usr[logs_usr["choice_id_str"] != ""].copy()
-            logs_usr["fecha_dt"] = pd.to_datetime(logs_usr["fecha"], errors="coerce")
-            logs_usr = logs_usr[logs_usr["fecha_dt"].notna()].sort_values("fecha_dt", ascending=True)
-
             vencidas_ids = []
             futuras_count = 0
 
             for cid, grupo in logs_usr.groupby("choice_id_str"):
                 ultima_fecha = grupo["fecha_dt"].iloc[-1].date()
-                resultados = pd.to_numeric(grupo["es_correcta"], errors="coerce").fillna(0).astype(int).tolist()
+                resultados = pd.to_numeric(grupo["es_correcta"], errors="coerce").dropna().astype(int).tolist()
                 dudas = pd.to_numeric(grupo["flag_duda"], errors="coerce").fillna(0).astype(int).tolist() if "flag_duda" in grupo.columns else [0] * len(resultados)
 
                 hubo_fallo_o_duda = (0 in resultados) or (1 in dudas)
@@ -818,53 +827,7 @@ elif menu == "🔁 Active Recall: Tu Repaso Espaciado":
                         acerto_srs = 1 if elegida_srs == correcta_srs else 0
 
                         err_df = get_sheet_data("error_log")
-                        log_srs_id = random.randint(100000, 999999)
-                        nueva_srs = pd.DataFrame([{
-                            "id": log_srs_id,
-                            "username": st.session_state.current_user,
-                            "choice_id": cid_srs,
-                            "fecha": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                            "respuesta_dada": elegida_srs,
-                            "es_correcta": acerto_srs,
-                            "flag_duda": 1 if duda_srs else 0,
-                            "motivo_error": "",
-                            "regla_oro": ""
-                        }])
-                        save_sheet_data("error_log", pd.concat([err_df, nueva_srs], ignore_index=True))
-
-                        st.session_state[f"srs_log_{cid_srs}"] = log_srs_id
-                        st.session_state[f"srs_done_{idx_srs}_{cid_srs}"] = True
-                        st.rerun()
-
-                    if srs_ya_respondida and resp_srs is not None:
-                        elegida_srs = resp_srs[0]
-                        correcta_srs = str(q_srs["correcta"]).strip().upper()
-                        acerto_srs = 1 if elegida_srs == correcta_srs else 0
-
-                        if acerto_srs:
-                            st.success(f"🎉 ¡Bien recordado! ({correcta_srs}). Se reprogramó tu próximo repaso personal automáticamente.")
-                        else:
-                            st.error(f"❌ Incorrecto (era {correcta_srs}). Quedó programada para volver a repasarla mañana.")
-
-                        st.markdown(f"📌 **Tema:** *{q_srs['tema']}*")
-                        st.info(f"**Justificación:** {q_srs['justificacion']}")
-
-                        if not acerto_srs or duda_srs:
-                            mot_srs = st.selectbox(
-                                "¿Por qué fallaste?",
-                                ["Error de lectura / Apuro", "Duda 50/50", "Falta de teoría", "Confusión de dosis", "Diferencia guía AR vs BR"],
-                                key=f"mot_srs_{idx_srs}_{cid_srs}"
-                            )
-                            nota_srs = st.text_input(
-                                "💡 Tu notita / regla para tu Cuaderno de Errores:",
-                                key=f"nota_srs_{idx_srs}_{cid_srs}"
-                            )
-                            if st.button("💾 Guardar Notita", key=f"save_srs_{idx_srs}_{cid_srs}"):
-                                lid = st.session_state.get(f"srs_log_{cid_srs}")
-                                if guardar_notita_error(lid, mot_srs, nota_srs):
-                                    st.success("✅ Notita guardada en Google Sheets.")
-                                else:
-                                    st.warning("⚠️ No se pudo encontrar el registro en Google Sheets.") 
+                        log_srs_id = random.randint(100000, 99999 
 # -------------------------------------------------------------
 # 2. CRONOGRAMA SEMANAL DETALLADO CON CHECKLIST DINÁMICO
 # -------------------------------------------------------------
@@ -1865,3 +1828,29 @@ elif menu == "📊 Estadísticas de Rendimiento":
         cobertura_area = cobertura_area.rename(columns={"area": "Especialidad"})
 
         st.dataframe(cobertura_area, use_container_width=True, hide_index=True) 
+# -------------------------------------------------------------
+# 8. CARGA DE EXÁMENES CSV
+# -------------------------------------------------------------
+elif menu == "⚙️ Cargar CSV / Exámenes":
+    st.header("⚙️ Importar Lotes de Preguntas a Google Sheets")
+
+    uploaded_csv = st.file_uploader("Subir archivo CSV", type=["csv"])
+    if uploaded_csv is not None:
+        df_up = pd.read_csv(uploaded_csv)
+        st.write("Vista previa:")
+        st.dataframe(df_up.head(3))
+        if st.button("Guardar en Google Sheets"):
+            choices_df = get_sheet_data("choices")
+            ids_existentes = set(choices_df["id"].apply(_clean_id)) if (not choices_df.empty and "id" in choices_df.columns) else set()
+            ts_base = int(datetime.now().timestamp())
+            nuevos_ids = []
+            for i in range(len(df_up)):
+                cand = f"CSV-{ts_base}-{i+1}"
+                while cand in ids_existentes:
+                    cand = f"CSV-{ts_base}-{i+1}-{random.randint(10,99)}"
+                ids_existentes.add(cand)
+                nuevos_ids.append(cand)
+            df_up["id"] = nuevos_ids
+            updated = pd.concat([choices_df, df_up], ignore_index=True)
+            save_sheet_data("choices", updated)
+            st.success(f"¡Se agregaron {len(df_up)} preguntas con IDs únicos a tu Google Sheet!")
